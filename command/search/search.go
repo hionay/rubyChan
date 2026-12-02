@@ -2,15 +2,16 @@ package search
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"net/url"
 	"strings"
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
+
+	"github.com/hionay/rubyChan/internal/httpx"
 )
 
 type SearchCmd struct {
@@ -30,7 +31,7 @@ func (sc *SearchCmd) Execute(ctx context.Context, cli *mautrix.Client, evt *even
 		return
 	}
 	query := strings.Join(args, " ")
-	title, link, err := sc.searchGoogle(query)
+	title, link, err := sc.searchGoogle(ctx, query)
 
 	var reply string
 	switch {
@@ -54,28 +55,13 @@ type googleResponse struct {
 	} `json:"items"`
 }
 
-func (sc *SearchCmd) searchGoogle(query string) (title, link string, err error) {
+func (sc *SearchCmd) searchGoogle(ctx context.Context, query string) (title, link string, err error) {
 	if sc.GoogleAPIKey == "" || sc.GoogleCX == "" {
-		return "", "", fmt.Errorf("Google API key or CX not set")
+		return "", "", errors.New("google API key or CX not set")
 	}
-
-	reqURL := fmt.Sprintf(
-		"https://www.googleapis.com/customsearch/v1?q=%s&key=%s&cx=%s&num=1",
-		url.QueryEscape(query), sc.GoogleAPIKey, sc.GoogleCX,
-	)
-
-	resp, err := http.Get(reqURL)
-	if err != nil {
-		return "", "", err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", "", fmt.Errorf("Google API returned status %d", resp.StatusCode)
-	}
-
+	q := url.Values{"q": {query}, "key": {sc.GoogleAPIKey}, "cx": {sc.GoogleCX}, "num": {"1"}}
 	var gr googleResponse
-	if err := json.NewDecoder(resp.Body).Decode(&gr); err != nil {
+	if err := httpx.GetJSON(ctx, "https://www.googleapis.com/customsearch/v1?"+q.Encode(), &gr); err != nil {
 		return "", "", err
 	}
 	if len(gr.Items) == 0 {

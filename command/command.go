@@ -22,9 +22,6 @@ type MessageHandler interface {
 var messageHandlers []MessageHandler
 
 func RegisterMessageHandler(h ...MessageHandler) {
-	if len(h) == 0 {
-		return
-	}
 	messageHandlers = append(messageHandlers, h...)
 }
 
@@ -35,9 +32,6 @@ func MessageHandlers() []MessageHandler {
 var Registry []Command
 
 func Register(cmd ...Command) {
-	if len(cmd) == 0 {
-		return
-	}
 	Registry = append(Registry, cmd...)
 }
 

@@ -5,10 +5,9 @@ import (
 	"fmt"
 	"html"
 	"log"
-	"math/rand"
+	"math/rand/v2"
 	"strings"
 	"sync"
-	"time"
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
@@ -94,8 +93,7 @@ func (c *RouletteCmd) play(ctx context.Context, cli *mautrix.Client, evt *event.
 	}
 
 	if rs.Chamber == 0 {
-		rnd := rand.New(rand.NewSource(time.Now().UnixNano()))
-		rs.Chamber = rnd.Intn(6) + 1
+		rs.Chamber = rand.IntN(6) + 1
 	}
 
 	rs.Click++

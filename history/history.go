@@ -1,15 +1,16 @@
 package history
 
 import (
+	"slices"
 	"sync"
 
 	"maunium.net/go/mautrix/id"
 )
 
 type HistoryMessage struct {
-	Sender    string
-	Body      string
-	Timestamp int64
+	EventID id.EventID
+	Sender  string
+	Body    string
 }
 
 type HistoryStore struct {
@@ -37,13 +38,16 @@ func (hs *HistoryStore) Add(roomID id.RoomID, msg HistoryMessage) {
 	hs.data[roomID] = hist
 }
 
-func (hs *HistoryStore) GetLast(roomID id.RoomID, n int) []HistoryMessage {
+// GetBefore returns up to n messages that came right before eventID, oldest first.
+// It returns nil if eventID is not in the room's history.
+func (hs *HistoryStore) GetBefore(roomID id.RoomID, eventID id.EventID, n int) []HistoryMessage {
 	hs.mu.Lock()
 	defer hs.mu.Unlock()
 
 	hist := hs.data[roomID]
-	if len(hist) < n {
-		n = len(hist)
+	end := slices.IndexFunc(hist, func(m HistoryMessage) bool { return m.EventID == eventID })
+	if end < 0 {
+		return nil
 	}
-	return append([]HistoryMessage(nil), hist[len(hist)-n:]...)
+	return slices.Clone(hist[max(0, end-n):end])
 }

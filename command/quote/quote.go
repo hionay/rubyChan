@@ -3,7 +3,6 @@ package quote
 import (
 	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -14,16 +13,13 @@ import (
 	"maunium.net/go/mautrix/id"
 
 	"github.com/hionay/rubyChan/history"
+	"github.com/hionay/rubyChan/internal/httpx"
 )
 
 const quoteWebsite = "https://quotes.halil.io"
 
-type HistoryFetcher interface {
-	GetLast(roomID id.RoomID, n int) []history.HistoryMessage
-}
-
 type QuoteCmd struct {
-	History HistoryFetcher
+	History *history.HistoryStore
 }
 
 func (*QuoteCmd) Name() string      { return "quote" }
@@ -47,20 +43,16 @@ func (q *QuoteCmd) Execute(ctx context.Context, cli *mautrix.Client, evt *event.
 		comment = strings.Join(args[1:], " ")
 	}
 
-	hist := q.History.GetLast(evt.RoomID, n+1)
-	if len(hist) <= 1 {
+	// Commands run async, so newer messages may already be in history; anchor on the command's own event.
+	hist := q.History.GetBefore(evt.RoomID, evt.ID, n)
+	if len(hist) == 0 {
 		cli.SendText(ctx, evt.RoomID, "No messages to quote.")
 		return
 	}
-	hist = hist[:len(hist)-1]
+	n = len(hist)
 
-	if n > len(hist) {
-		n = len(hist)
-	}
-	slice := hist[len(hist)-n:]
-
-	lines := make([]string, len(slice))
-	for i, m := range slice {
+	lines := make([]string, len(hist))
+	for i, m := range hist {
 		body := m.Body
 		parts := strings.Fields(body)
 		for j, p := range parts {
@@ -75,7 +67,7 @@ func (q *QuoteCmd) Execute(ctx context.Context, cli *mautrix.Client, evt *event.
 		lines[i] = fmt.Sprintf("<%s> %s", m.Sender, strings.Join(parts, " "))
 	}
 	quoteText := strings.Join(lines, "\n")
-	fullLink, err := postQuote(quoteText, comment)
+	fullLink, err := postQuote(ctx, quoteText, comment)
 	if err != nil {
 		cli.SendText(ctx, evt.RoomID, "Failed to post quote: "+err.Error())
 		return
@@ -84,19 +76,16 @@ func (q *QuoteCmd) Execute(ctx context.Context, cli *mautrix.Client, evt *event.
 	cli.SendText(ctx, evt.RoomID, reply)
 }
 
-func postQuote(quoteText, comment string) (string, error) {
-	resp, err := http.PostForm(quoteWebsite+"/add", url.Values{
-		"quote":   {quoteText},
-		"comment": {comment},
-	})
+func postQuote(ctx context.Context, quoteText, comment string) (string, error) {
+	form := url.Values{"quote": {quoteText}, "comment": {comment}}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, quoteWebsite+"/add", strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	b, err := httpx.Do(req)
 	if err != nil {
 		return "", fmt.Errorf("failed to post quote: %w", err)
-	}
-	defer resp.Body.Close()
-
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("failed to read response: %w", err)
 	}
 	html := string(b)
 	marker := `class="text-[#b4a6c6] text-sm hover:underline"`

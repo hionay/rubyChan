@@ -2,12 +2,13 @@ package joke
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
-	"net/http"
 
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
+
+	"github.com/hionay/rubyChan/internal/httpx"
 )
 
 type JokeCmd struct{}
@@ -17,7 +18,7 @@ func (*JokeCmd) Aliases() []string { return []string{} }
 func (*JokeCmd) Usage() string     { return "!joke - Tell a random joke" }
 
 func (*JokeCmd) Execute(ctx context.Context, cli *mautrix.Client, evt *event.Event, args []string) {
-	joke, err := fetchJoke()
+	joke, err := fetchJoke(ctx)
 	if err != nil {
 		cli.SendText(ctx, evt.RoomID, fmt.Sprintf("error: %v", err))
 		return
@@ -25,18 +26,7 @@ func (*JokeCmd) Execute(ctx context.Context, cli *mautrix.Client, evt *event.Eve
 	cli.SendText(ctx, evt.RoomID, joke)
 }
 
-func fetchJoke() (string, error) {
-	const url = "https://v2.jokeapi.dev/joke/Programming"
-	resp, err := http.Get(url)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("joke API returned status %d", resp.StatusCode)
-	}
-
+func fetchJoke(ctx context.Context) (string, error) {
 	var jr struct {
 		Error    bool   `json:"error"`
 		Type     string `json:"type"`
@@ -44,11 +34,11 @@ func fetchJoke() (string, error) {
 		Setup    string `json:"setup,omitempty"`
 		Delivery string `json:"delivery"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&jr); err != nil {
+	if err := httpx.GetJSON(ctx, "https://v2.jokeapi.dev/joke/Programming", &jr); err != nil {
 		return "", err
 	}
 	if jr.Error {
-		return "", fmt.Errorf("joke API error")
+		return "", errors.New("joke API error")
 	}
 
 	if jr.Type == "single" {

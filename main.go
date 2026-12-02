@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log"
@@ -13,10 +12,11 @@ import (
 	"syscall"
 	"time"
 
+	"go.mau.fi/util/dbutil"
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/crypto/cryptohelper"
 	"maunium.net/go/mautrix/event"
-	"modernc.org/sqlite"
+	_ "modernc.org/sqlite" // pure-Go "sqlite" driver; upstream sqlite3-fk-wal needs cgo
 
 	"github.com/hionay/rubyChan/command"
 	"github.com/hionay/rubyChan/command/calc"
@@ -35,10 +35,6 @@ import (
 	"github.com/hionay/rubyChan/history"
 	"github.com/hionay/rubyChan/state"
 )
-
-func init() {
-	sql.Register("sqlite3-fk-wal", &sqlite.Driver{})
-}
 
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -104,8 +100,13 @@ func run(ctx context.Context) error {
 	)
 	command.RegisterMessageHandler(tr)
 
+	// Tracks the sync loop and in-flight commands so shutdown waits for both before closing the crypto DB.
+	var wg sync.WaitGroup
 	syncer := cli.Syncer.(*mautrix.DefaultSyncer)
-	syncer.OnEventType(event.EventMessage, parseMessage(cli, historyStore))
+	syncer.OnEventType(event.EventMessage, parseMessage(ctx, cli, historyStore, &wg))
+	names := newRoomNames(cli)
+	syncer.OnEventType(event.StateRoomName, names.onName)
+	syncer.OnEventType(event.StateMember, names.onMember)
 	syncer.OnEventType(event.StateMember, func(ctx context.Context, evt *event.Event) {
 		if evt.GetStateKey() == cli.UserID.String() && evt.Content.AsMember().Membership == event.MembershipInvite {
 			_, err := cli.JoinRoomByID(ctx, evt.RoomID)
@@ -125,27 +126,35 @@ func run(ctx context.Context) error {
 		}
 	})
 
-	cryptoHelper, err := cryptohelper.NewCryptoHelper(cli, []byte("onay"), "db/crypto.db")
+	// Same pragmas as go.mau.fi/util's cgo-only sqlite3-fk-wal driver.
+	cryptoDB, err := dbutil.NewWithDialect("file:db/crypto.db?_txlock=immediate"+
+		"&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)", "sqlite")
+	if err != nil {
+		return fmt.Errorf("dbutil.NewWithDialect(): %w", err)
+	}
+	// Creates the SQL state store and crypto store; also persists the sync token and device ID.
+	cryptoHelper, err := cryptohelper.NewCryptoHelper(cli, []byte("onay"), cryptoDB)
 	if err != nil {
 		return fmt.Errorf("cryptohelper.NewCryptoHelper(): %w", err)
 	}
-
+	defer cryptoHelper.Close()
+	// Device ID and StoreCredentials are handled by the helper.
 	cryptoHelper.LoginAs = &mautrix.ReqLogin{
 		Type: mautrix.AuthTypePassword,
 		Identifier: mautrix.UserIdentifier{
 			User: cfg.MatrixUsername,
 			Type: mautrix.IdentifierTypeUser,
 		},
-		Password:         cfg.MatrixPassword,
-		StoreCredentials: true,
+		Password: cfg.MatrixPassword,
 	}
 	if err := cryptoHelper.Init(ctx); err != nil {
 		return fmt.Errorf("cryptoHelper.Init(): %w", err)
 	}
+	// Encrypts outgoing messages in encrypted rooms; incoming ones are decrypted and re-dispatched as EventMessage.
 	cli.Crypto = cryptoHelper
 	log.Printf("Logged in as %s", cli.UserID)
 
-	srv := newWebhookServer(cli, cfg.WebhookAddr)
+	srv := newWebhookServer(cli, names, cfg.WebhookAddr)
 	go func() {
 		if err := srv.ListenAndServe(); err != nil {
 			if errors.Is(err, http.ErrServerClosed) {
@@ -156,7 +165,6 @@ func run(ctx context.Context) error {
 		}
 	}()
 
-	var wg sync.WaitGroup
 	wg.Go(func() {
 		if err := cli.SyncWithContext(ctx); err != nil {
 			if errors.Is(err, context.Canceled) {

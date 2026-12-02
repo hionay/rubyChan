@@ -46,7 +46,7 @@ func (c *PollCmd) Execute(ctx context.Context, cli *mautrix.Client, evt *event.E
 	var b strings.Builder
 	b.WriteString(question)
 	for i, opt := range opts {
-		b.WriteString(fmt.Sprintf("\n%d. %s", i+1, opt))
+		fmt.Fprintf(&b, "\n%d. %s", i+1, opt)
 	}
 	fallback := b.String()
 

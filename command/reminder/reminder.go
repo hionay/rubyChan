@@ -44,7 +44,7 @@ type reminder struct {
 var (
 	reminders   = make(map[int64]*reminder)
 	remindersMu sync.Mutex
-	nextRemID   int64
+	nextRemID   atomic.Int64
 )
 
 func (rc *RemindMeCmd) schedule(ctx context.Context, cli *mautrix.Client, roomID id.RoomID, sender id.UserID, args []string) {
@@ -58,7 +58,7 @@ func (rc *RemindMeCmd) schedule(ctx context.Context, cli *mautrix.Client, roomID
 		return
 	}
 	msg := strings.Join(args[2:], " ")
-	id := atomic.AddInt64(&nextRemID, 1)
+	id := nextRemID.Add(1)
 	due := time.Now().Add(d)
 
 	timer := time.AfterFunc(d, func() {

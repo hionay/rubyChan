@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -16,13 +14,9 @@ import (
 	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/event"
 
+	"github.com/hionay/rubyChan/internal/httpx"
 	"github.com/hionay/rubyChan/state"
 )
-
-// Nominatim's usage policy requires an identifying User-Agent.
-const userAgent = "rubyChan-matrix-bot/1.0 (https://github.com/hionay/rubyChan)"
-
-var httpClient = &http.Client{Timeout: 10 * time.Second}
 
 // Nominatim's usage policy caps requests at one per second.
 const nominatimInterval = time.Second
@@ -174,7 +168,7 @@ func geocodeOpenMeteo(ctx context.Context, location string) (*geoResult, error) 
 			Longitude float64 `json:"longitude"`
 		} `json:"results"`
 	}
-	if err := getJSON(ctx, "https://geocoding-api.open-meteo.com/v1/search?"+q.Encode(), &res); err != nil {
+	if err := httpx.GetJSON(ctx, "https://geocoding-api.open-meteo.com/v1/search?"+q.Encode(), &res); err != nil {
 		return nil, fmt.Errorf("failed to geocode location: %w", err)
 	}
 	if len(res.Results) == 0 {
@@ -206,7 +200,7 @@ func geocodeNominatim(ctx context.Context, location string) (*geoResult, error) 
 	if err := nominatimWait(ctx); err != nil {
 		return nil, err
 	}
-	if err := getJSON(ctx, "https://nominatim.openstreetmap.org/search?"+q.Encode(), &res); err != nil {
+	if err := httpx.GetJSON(ctx, "https://nominatim.openstreetmap.org/search?"+q.Encode(), &res); err != nil {
 		return nil, fmt.Errorf("failed to geocode location: %w", err)
 	}
 	if len(res) == 0 {
@@ -244,7 +238,7 @@ func getWeatherOfLocation(ctx context.Context, geo *geoResult) (string, error) {
 		"wind_speed_unit": {"kmh"},
 		"timezone":        {"auto"},
 	}
-	body, err := fetch(ctx, "https://api.open-meteo.com/v1/forecast?"+q.Encode())
+	body, err := httpx.Get(ctx, "https://api.open-meteo.com/v1/forecast?"+q.Encode())
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch weather: %w", err)
 	}
@@ -288,7 +282,7 @@ func getForecast(ctx context.Context, geo *geoResult) (string, error) {
 		"forecast_days":   {"3"},
 		"timezone":        {"auto"},
 	}
-	body, err := fetch(ctx, "https://api.open-meteo.com/v1/forecast?"+q.Encode())
+	body, err := httpx.Get(ctx, "https://api.open-meteo.com/v1/forecast?"+q.Encode())
 	if err != nil {
 		return "", fmt.Errorf("failed to fetch forecast: %w", err)
 	}
@@ -383,33 +377,6 @@ func modelLabel(block map[string]json.RawMessage, field string) string {
 		}
 	}
 	return ""
-}
-
-func getJSON(ctx context.Context, endpoint string, out any) error {
-	body, err := fetch(ctx, endpoint)
-	if err != nil {
-		return err
-	}
-	return json.Unmarshal(body, out)
-}
-
-func fetch(ctx context.Context, endpoint string) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", userAgent)
-
-	resp, err := httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("API returned status %d", resp.StatusCode)
-	}
-	return io.ReadAll(resp.Body)
 }
 
 // https://open-meteo.com/en/docs — WMO weather interpretation codes.

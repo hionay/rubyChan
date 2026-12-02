@@ -2,11 +2,9 @@ package typerace
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -15,6 +13,7 @@ import (
 	"maunium.net/go/mautrix/event"
 	"maunium.net/go/mautrix/id"
 
+	"github.com/hionay/rubyChan/internal/httpx"
 	"github.com/hionay/rubyChan/internal/matrixutil"
 	"github.com/hionay/rubyChan/state"
 )
@@ -25,13 +24,11 @@ type TypeRaceCmd struct {
 	store  *state.Namespace
 	mu     sync.Mutex
 	active map[id.RoomID]*race
-	client *http.Client
 }
 
 type race struct {
 	prompt    string
 	startedAt time.Time
-	startedBy id.UserID
 }
 
 type statsState struct {
@@ -44,7 +41,6 @@ func NewTypeRaceCmd(store *state.Namespace) *TypeRaceCmd {
 	return &TypeRaceCmd{
 		store:  store,
 		active: make(map[id.RoomID]*race),
-		client: &http.Client{Timeout: 5 * time.Second},
 	}
 }
 
@@ -85,7 +81,6 @@ func (c *TypeRaceCmd) Execute(ctx context.Context, cli *mautrix.Client, evt *eve
 	c.active[evt.RoomID] = &race{
 		prompt:    prompt,
 		startedAt: startedAt,
-		startedBy: evt.Sender,
 	}
 	c.mu.Unlock()
 
@@ -202,23 +197,10 @@ func (c *TypeRaceCmd) sendStats(ctx context.Context, cli *mautrix.Client, evt *e
 }
 
 func (c *TypeRaceCmd) fetchPrompt(ctx context.Context) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, quotesURL, nil)
-	if err != nil {
-		return "", err
-	}
-	resp, err := c.client.Do(req)
-	if err != nil {
-		return "", err
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("quotes api returned %d", resp.StatusCode)
-	}
 	var result struct {
 		Quote string `json:"quote"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := httpx.GetJSON(ctx, quotesURL, &result); err != nil {
 		return "", err
 	}
 	if result.Quote == "" {

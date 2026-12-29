@@ -2,9 +2,11 @@ package quote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -17,6 +19,9 @@ import (
 )
 
 const quoteWebsite = "https://quotes.halil.io"
+
+// Match on the URL only: the site's classes and layout change.
+var quotePathRe = regexp.MustCompile(`\shref="(/quote/\d+)"`)
 
 type QuoteCmd struct {
 	History *history.HistoryStore
@@ -87,22 +92,18 @@ func postQuote(ctx context.Context, quoteText, comment string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to post quote: %w", err)
 	}
-	html := string(b)
-	marker := `class="text-[#b4a6c6] text-sm hover:underline"`
-	before, _, ok := strings.Cut(html, marker)
-	if !ok {
-		return "", fmt.Errorf("failed to find quote link in response")
+	linkPath, err := latestQuotePath(string(b))
+	if err != nil {
+		return "", err
 	}
-	hrefIdx := strings.LastIndex(before, `<a href="`)
-	if hrefIdx < 0 {
-		return "", fmt.Errorf("failed to find quote link in response")
+	return quoteWebsite + linkPath, nil
+}
+
+// latestQuotePath returns the path of the first quote on the page, which is the newest one.
+func latestQuotePath(html string) (string, error) {
+	m := quotePathRe.FindStringSubmatch(html)
+	if m == nil {
+		return "", errors.New("quote was sent, but its link was not found in the response")
 	}
-	start := hrefIdx + len(`<a href="`)
-	end := strings.Index(html[start:], `"`)
-	if end < 0 {
-		return "", fmt.Errorf("failed to find quote link in response")
-	}
-	linkPath := html[start : start+end]
-	fullLink := quoteWebsite + linkPath
-	return fullLink, nil
+	return m[1], nil
 }
